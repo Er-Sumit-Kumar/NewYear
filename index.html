@@ -431,15 +431,25 @@
             position: relative;
         }
 
-        .photo-inner img {
+        .photo-frame #photoPreview {
             width: 100%;
             height: 100%;
             object-fit: cover;
             display: none;
+            opacity: 0;
+            position: relative;
+            z-index: 1;
+            transition: opacity 0.25s ease;
         }
 
-        .photo-inner img.has-photo {
+        .photo-frame.has-photo #photoPreview {
             display: block;
+            opacity: 1;
+            z-index: 2;
+        }
+
+        .photo-frame.has-photo .photo-placeholder {
+            display: none;
         }
 
         .photo-placeholder {
@@ -767,6 +777,31 @@
             display: block;
         }
 
+        .media-preview-box video.mirrored {
+            transform: scaleX(-1);
+        }
+
+        .camera-fallback-box {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+            padding: 20px 14px;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 13px;
+            line-height: 1.5;
+        }
+
+        .camera-fallback-box.active {
+            display: flex;
+        }
+
+        .btn-save:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
         /* Toast Notification (replaces alert) */
         .toast {
             position: fixed;
@@ -792,8 +827,13 @@
             opacity: 1;
         }
 
-        .hidden-input {
-            display: none;
+        .sr-only-input {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            opacity: 0;
+            overflow: hidden;
+            pointer-events: none;
         }
 
         @media (max-width: 420px) {
@@ -860,17 +900,17 @@
 
                 <!-- Interactive Memory Photo Frame -->
                 <div class="photo-section">
-                    <div id="photoRing" class="photo-ring" title="Tap to pick a memory photo">
-                        <div class="photo-inner">
-                            <img id="memoryPhotoImg" alt="Our Friendship Memory">
+                    <label id="photoRing" class="photo-ring" for="galleryInput" title="Tap to pick a memory photo">
+                        <div id="photoFrame" class="photo-inner photo-frame">
+                            <img id="photoPreview" alt="Our Friendship Memory">
                             <div id="photoPlaceholder" class="photo-placeholder">
                                 <span class="icon">✨🤝</span>
                                 <span class="label">Add Photo</span>
                             </div>
                         </div>
-                    </div>
+                    </label>
                     <div class="photo-actions">
-                        <button id="pickPhotoBtn" class="mini-btn" type="button">🖼️ Pick Photo</button>
+                        <label id="pickPhotoBtn" class="mini-btn" for="galleryInput" role="button" tabindex="0">🖼️ Pick Photo</label>
                         <button id="takePhotoBtn" class="mini-btn" type="button">📷 Take Photo</button>
                         <button id="removePhotoBtn" class="mini-btn danger" type="button" style="display:none;">✕ Remove</button>
                     </div>
@@ -902,26 +942,26 @@
                     <button id="grandFinaleBtn" class="ctrl-btn full-span" type="button">🎆 Grand Finale</button>
                 </div>
 
-            </div>
-        </section>
-    </main>
+    <!-- Visually Hidden File Inputs for Gallery & Native Mobile Camera Fallback -->
+    <input id="galleryInput" class="sr-only-input" type="file" accept="image/*">
+    <input id="cameraFallbackInput" class="sr-only-input" type="file" accept="image/*" capture="user">
 
-    <!-- Hidden File Inputs for Gallery & Camera Fallback -->
-    <input id="galleryInput" class="hidden-input" type="file" accept="image/*">
-    <input id="cameraFallbackInput" class="hidden-input" type="file" accept="image/*" capture="user">
-
-    <!-- MODAL 1: Live Camera Capture (getUserMedia with Front/Rear Toggle) -->
+    <!-- MODAL 1: Live Camera Capture (getUserMedia with Front/Rear Toggle & Fallback) -->
     <div id="cameraModal" class="modal-backdrop">
         <div class="modal-box">
             <h2 class="modal-title">Take a Memory Photo 📷</h2>
             <p class="modal-sub">Smile! Capture a photo to place inside the golden frame.</p>
             <div class="media-preview-box">
-                <video id="cameraVideo" autoplay playsinline muted></video>
+                <video id="cameraVideo" class="mirrored" autoplay playsinline muted></video>
+                <div id="cameraFallbackBox" class="camera-fallback-box">
+                    <p id="cameraFallbackMsg">Live camera preview is unavailable here. Tap below to snap a photo with your device camera.</p>
+                    <label for="cameraFallbackInput" class="btn-primary" role="button" tabindex="0">📷 Open Device Camera</label>
+                </div>
             </div>
             <div class="modal-actions">
                 <button id="cancelCameraBtn" class="btn-cancel" type="button">Cancel</button>
                 <button id="switchCameraBtn" class="btn-cancel" type="button">🔄 Flip</button>
-                <button id="captureCameraBtn" class="btn-save" type="button">📸 Capture</button>
+                <button id="captureCameraBtn" class="btn-save" type="button" disabled>📸 Capture</button>
             </div>
         </div>
     </div>
@@ -1341,35 +1381,121 @@
             // -----------------------------------------------------------------
             const galleryInput = document.getElementById('galleryInput');
             const cameraFallbackInput = document.getElementById('cameraFallbackInput');
-            const memoryPhotoImg = document.getElementById('memoryPhotoImg');
-            const photoPlaceholder = document.getElementById('photoPlaceholder');
+            const photoFrame = document.getElementById('photoFrame');
+            const photoPreview = document.getElementById('photoPreview');
             const removePhotoBtn = document.getElementById('removePhotoBtn');
 
             const cameraModal = document.getElementById('cameraModal');
             const cameraVideo = document.getElementById('cameraVideo');
+            const cameraFallbackBox = document.getElementById('cameraFallbackBox');
+            const cameraFallbackMsg = document.getElementById('cameraFallbackMsg');
+            const switchCameraBtn = document.getElementById('switchCameraBtn');
+            const captureCameraBtn = document.getElementById('captureCameraBtn');
+
             let activeCameraStream = null;
             let currentFacingMode = 'user';
+
+            /**
+             * Apply a normalized square data URL to the UI frame and canvas state.
+             */
+            function applyPhotoDataUrl(dataUrl) {
+                const img = new Image();
+                img.onload = () => {
+                    state.photoImg = img;
+                    state.photoDataUrl = dataUrl;
+                    photoPreview.src = dataUrl;
+                    photoFrame.classList.add('has-photo');
+                    removePhotoBtn.style.display = 'inline-flex';
+                    showToast('Photo added! ✨');
+                };
+                img.onerror = () => {
+                    showToast('Could not load that image. Please try another photo.');
+                };
+                img.src = dataUrl;
+            }
+
+            /**
+             * Normalize any loaded Image into a clean square center-crop (max 1080x1080 JPEG).
+             */
+            function normalizeAndApplyImage(sourceImg) {
+                const iw = sourceImg.naturalWidth || sourceImg.width;
+                const ih = sourceImg.naturalHeight || sourceImg.height;
+                if (!iw || !ih) {
+                    showToast('Invalid image dimensions. Please try another photo.');
+                    return;
+                }
+                const side = Math.min(iw, ih);
+                const sx = (iw - side) / 2;
+                const sy = (ih - side) / 2;
+                const outSize = Math.min(side, 1080);
+
+                const c = document.createElement('canvas');
+                c.width = outSize;
+                c.height = outSize;
+                const ctx = c.getContext('2d');
+                ctx.drawImage(sourceImg, sx, sy, side, side, 0, 0, outSize, outSize);
+
+                try {
+                    const normalizedUrl = c.toDataURL('image/jpeg', 0.92);
+                    applyPhotoDataUrl(normalizedUrl);
+                } catch (err) {
+                    showToast('Could not process that photo. Please try another.');
+                }
+            }
+
+            /**
+             * Shared file-input handler for both Gallery ("Pick Photo") and Native Camera Fallback.
+             */
             function handleFileInput(e) {
                 const file = e.target.files && e.target.files[0];
+                e.target.value = ''; // Always reset so re-picking the same file works
                 if (!file) return;
-                const reader = new FileReader();
-                reader.onload = (ev) => setMemoryPhoto(ev.target.result);
-                reader.readAsDataURL(file);
-                e.target.value = '';
+
+                if (file.type && !file.type.startsWith('image/')) {
+                    showToast('Please select a valid image file.');
+                    return;
+                }
+
+                // Close camera modal if user came from the fallback button inside it
+                stopCameraStream();
+
+                const loadFromUrl = (url, revokeAfter) => {
+                    const tempImg = new Image();
+                    tempImg.onload = () => {
+                        normalizeAndApplyImage(tempImg);
+                        if (revokeAfter) URL.revokeObjectURL(url);
+                    };
+                    tempImg.onerror = () => {
+                        if (revokeAfter) URL.revokeObjectURL(url);
+                        showToast('Could not read that image. Please try another.');
+                    };
+                    tempImg.src = url;
+                };
+
+                if (window.FileReader) {
+                    const reader = new FileReader();
+                    reader.onload = (ev) => loadFromUrl(ev.target.result, false);
+                    reader.onerror = () => {
+                        if (window.URL && URL.createObjectURL) {
+                            loadFromUrl(URL.createObjectURL(file), true);
+                        } else {
+                            showToast('Failed to read the selected photo.');
+                        }
+                    };
+                    reader.readAsDataURL(file);
+                } else if (window.URL && URL.createObjectURL) {
+                    loadFromUrl(URL.createObjectURL(file), true);
+                }
             }
 
             galleryInput.addEventListener('change', handleFileInput);
             cameraFallbackInput.addEventListener('change', handleFileInput);
 
-            document.getElementById('pickPhotoBtn').addEventListener('click', () => galleryInput.click());
-            document.getElementById('photoRing').addEventListener('click', () => galleryInput.click());
-
             removePhotoBtn.addEventListener('click', () => {
                 state.photoImg = null;
                 state.photoDataUrl = null;
-                memoryPhotoImg.src = '';
-                memoryPhotoImg.classList.remove('has-photo');
-                photoPlaceholder.style.display = 'flex';
+                photoPreview.src = '';
+                photoFrame.classList.remove('has-photo');
                 removePhotoBtn.style.display = 'none';
                 showToast('Photo removed');
             });
@@ -1380,54 +1506,127 @@
                     activeCameraStream = null;
                 }
                 cameraVideo.srcObject = null;
+                cameraVideo.style.display = 'block';
+                cameraFallbackBox.classList.remove('active');
+                captureCameraBtn.disabled = true;
+                switchCameraBtn.style.display = 'inline-block';
+                captureCameraBtn.style.display = 'inline-block';
                 cameraModal.classList.remove('open');
             }
 
-            async function startCamera(facingMode) {
+            function showCameraFallbackInModal(message) {
                 if (activeCameraStream) {
                     activeCameraStream.getTracks().forEach(t => t.stop());
                     activeCameraStream = null;
                 }
-                activeCameraStream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: facingMode, width: { ideal: 720 }, height: { ideal: 720 } },
-                    audio: false
-                });
-                cameraVideo.srcObject = activeCameraStream;
+                cameraVideo.srcObject = null;
+                cameraVideo.style.display = 'none';
+                cameraFallbackMsg.textContent = message;
+                cameraFallbackBox.classList.add('active');
+                switchCameraBtn.style.display = 'none';
+                captureCameraBtn.style.display = 'none';
                 cameraModal.classList.add('open');
             }
 
-            document.getElementById('takePhotoBtn').addEventListener('click', async () => {
-                if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                    try {
-                        currentFacingMode = 'user';
-                        await startCamera(currentFacingMode);
-                    } catch (err) {
-                        cameraFallbackInput.click();
-                    }
-                } else {
-                    cameraFallbackInput.click();
+            async function startCamera(facingMode) {
+                // Cleanly stop any existing stream before requesting a new one
+                if (activeCameraStream) {
+                    activeCameraStream.getTracks().forEach(t => t.stop());
+                    activeCameraStream = null;
                 }
+                cameraVideo.srcObject = null;
+                cameraVideo.style.display = 'block';
+                cameraFallbackBox.classList.remove('active');
+                switchCameraBtn.style.display = 'inline-block';
+                captureCameraBtn.style.display = 'inline-block';
+                captureCameraBtn.disabled = true;
+
+                // Mirror preview only for front-facing camera
+                cameraVideo.classList.toggle('mirrored', facingMode === 'user');
+                cameraModal.classList.add('open');
+
+                try {
+                    activeCameraStream = await navigator.mediaDevices.getUserMedia({
+                        video: {
+                            facingMode: facingMode,
+                            width: { ideal: 1080 },
+                            height: { ideal: 1080 }
+                        },
+                        audio: false
+                    });
+
+                    cameraVideo.muted = true;
+                    cameraVideo.playsInline = true;
+                    cameraVideo.srcObject = activeCameraStream;
+
+                    await new Promise((resolve, reject) => {
+                        const onMeta = () => {
+                            cameraVideo.removeEventListener('loadedmetadata', onMeta);
+                            resolve();
+                        };
+                        cameraVideo.addEventListener('loadedmetadata', onMeta);
+                        cameraVideo.play().catch(reject);
+                    });
+
+                    if (cameraVideo.videoWidth > 0 && cameraVideo.videoHeight > 0) {
+                        captureCameraBtn.disabled = false;
+                    } else {
+                        showCameraFallbackInModal('Camera stream started without video frames. Tap below to use your device camera.');
+                    }
+                } catch (err) {
+                    showCameraFallbackInModal('Live camera access was blocked or unavailable here. Tap below to open your device camera.');
+                }
+            }
+
+            document.getElementById('takePhotoBtn').addEventListener('click', () => {
+                const canUseLiveCamera = !!(
+                    window.isSecureContext &&
+                    navigator.mediaDevices &&
+                    navigator.mediaDevices.getUserMedia
+                );
+                if (!canUseLiveCamera) {
+                    cameraFallbackInput.click();
+                    return;
+                }
+                currentFacingMode = 'user';
+                startCamera(currentFacingMode);
             });
 
-            document.getElementById('switchCameraBtn').addEventListener('click', async () => {
+            switchCameraBtn.addEventListener('click', () => {
                 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
                 currentFacingMode = currentFacingMode === 'user' ? 'environment' : 'user';
-                try {
-                    await startCamera(currentFacingMode);
-                } catch (err) {
-                    showToast('Could not switch camera on this device');
-                }
+                startCamera(currentFacingMode);
             });
 
             document.getElementById('cancelCameraBtn').addEventListener('click', stopCameraStream);
 
-            document.getElementById('captureCameraBtn').addEventListener('click', () => {
-                if (!cameraVideo.videoWidth) return;
+            captureCameraBtn.addEventListener('click', () => {
+                const vw = cameraVideo.videoWidth;
+                const vh = cameraVideo.videoHeight;
+                if (!vw || !vh) {
+                    showToast('Camera is still loading, please wait a moment.');
+                    return;
+                }
+
+                const side = Math.min(vw, vh);
+                const sx = (vw - side) / 2;
+                const sy = (vh - side) / 2;
+                const outSize = Math.min(side, 1080);
+
                 const c = document.createElement('canvas');
-                c.width = cameraVideo.videoWidth;
-                c.height = cameraVideo.videoHeight;
-                c.getContext('2d').drawImage(cameraVideo, 0, 0);
-                setMemoryPhoto(c.toDataURL('image/jpeg', 0.92));
+                c.width = outSize;
+                c.height = outSize;
+                const ctx = c.getContext('2d');
+
+                // Mirror horizontally if front-facing camera so capture matches live preview
+                if (currentFacingMode === 'user') {
+                    ctx.translate(outSize, 0);
+                    ctx.scale(-1, 1);
+                }
+                ctx.drawImage(cameraVideo, sx, sy, side, side, 0, 0, outSize, outSize);
+
+                const dataUrl = c.toDataURL('image/jpeg', 0.92);
+                applyPhotoDataUrl(dataUrl);
                 stopCameraStream();
             });
 
